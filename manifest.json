@@ -1,0 +1,16 @@
+{
+    "manifest_version": 3,
+    "name": "Current Video PiP",
+    "version": "1.0.0",
+    "description": "把目前頁面的影片切成子母畫面",
+    "permissions": [
+        "activeTab",
+        "scripting"
+    ],
+    "background": {
+        "service_worker": "service-worker.js"
+    },
+    "action": {
+        "default_title": "切換影片子母畫面"
+    }
+}
