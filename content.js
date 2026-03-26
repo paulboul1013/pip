@@ -555,19 +555,6 @@
           transition: opacity 0.12s ease;
         }
 
-        .top-badge {
-          position: absolute;
-          top: 10px;
-          right: 10px;
-          background: rgba(0, 0, 0, 0.55);
-          color: white;
-          font-size: 12px;
-          padding: 4px 8px;
-          border-radius: 999px;
-          z-index: 2;
-          user-select: none;
-        }
-
         .timeline-controls {
           position: absolute;
           left: 50%;
@@ -645,10 +632,6 @@
         const subtitleEl = pipDoc.createElement("div");
         subtitleEl.className = "subtitle-layer";
 
-        const badge = pipDoc.createElement("div");
-        badge.className = "top-badge";
-        badge.textContent = "PiP + 字幕";
-
         const controls = pipDoc.createElement("div");
         controls.className = "timeline-controls";
 
@@ -689,7 +672,6 @@
 
         root.appendChild(pipVideo);
         root.appendChild(subtitleEl);
-        root.appendChild(badge);
         root.appendChild(controls);
         pipDoc.body.appendChild(root);
 
