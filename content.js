@@ -15,6 +15,7 @@
         sourceVideo: null,
         mirrorVideo: null,
         timelineControlsEl: null,
+        playPauseButtonEl: null,
         seekBackButtonEl: null,
         seekForwardButtonEl: null,
         seekSliderEl: null,
@@ -63,6 +64,7 @@
         state.sourceVideo = null;
         state.mirrorVideo = null;
         state.timelineControlsEl = null;
+        state.playPauseButtonEl = null;
         state.seekBackButtonEl = null;
         state.seekForwardButtonEl = null;
         state.seekSliderEl = null;
@@ -273,6 +275,15 @@
         updateSubtitle();
     }
 
+    function updatePlayPauseUi() {
+        if (!state.sourceVideo || !state.playPauseButtonEl) return;
+
+        const isPaused = state.sourceVideo.paused;
+        state.playPauseButtonEl.textContent = isPaused ? "▶" : "❚❚";
+        state.playPauseButtonEl.setAttribute("aria-label", isPaused ? "Play video" : "Pause video");
+        state.playPauseButtonEl.setAttribute("title", isPaused ? "Play" : "Pause");
+    }
+
     function updateSeekUi() {
         if (
             !state.sourceVideo ||
@@ -356,6 +367,8 @@
                     await pipVideo.play();
                 }
             } catch (e) { }
+
+            updatePlayPauseUi();
         };
 
         const syncMutedState = () => {
@@ -458,6 +471,23 @@
         state.videoListeners.push({ target: state.seekForwardButtonEl, type: "click", handler: onSeekForward });
     }
 
+    function bindPlayPauseControl(video, button) {
+        const onClick = async () => {
+            try {
+                if (video.paused) {
+                    await video.play();
+                } else {
+                    video.pause();
+                }
+            } catch (e) { }
+
+            updatePlayPauseUi();
+        };
+
+        button.addEventListener("click", onClick);
+        state.videoListeners.push({ target: button, type: "click", handler: onClick });
+    }
+
     async function openDocumentPiP(video) {
         if (!window.documentPictureInPicture?.requestWindow) {
             alert("目前瀏覽器不支援無網址列 PiP 視窗（Document PiP）。");
@@ -555,6 +585,34 @@
           transition: opacity 0.12s ease;
         }
 
+        .pip-play-pause-button {
+          position: absolute;
+          left: 50%;
+          top: 50%;
+          transform: translate(-50%, -50%);
+          z-index: 3;
+          width: 68px;
+          height: 68px;
+          border: 0;
+          border-radius: 999px;
+          background: rgba(0, 0, 0, 0.55);
+          color: #fff;
+          font-size: 28px;
+          line-height: 1;
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          opacity: 0;
+          pointer-events: none;
+          transition: opacity 0.16s ease, background 0.16s ease;
+        }
+
+        .pip-play-pause-button:hover,
+        .pip-play-pause-button:focus-visible {
+          background: rgba(0, 0, 0, 0.72);
+        }
+
         .timeline-controls {
           position: absolute;
           left: 50%;
@@ -576,7 +634,9 @@
         }
 
         .pip-root:hover .timeline-controls,
-        .timeline-controls:focus-within {
+        .timeline-controls:focus-within,
+        .pip-root:hover .pip-play-pause-button,
+        .pip-play-pause-button:focus-visible {
           opacity: 1;
           pointer-events: auto;
         }
@@ -632,6 +692,12 @@
         const subtitleEl = pipDoc.createElement("div");
         subtitleEl.className = "subtitle-layer";
 
+        const playPauseButton = pipDoc.createElement("button");
+        playPauseButton.className = "pip-play-pause-button";
+        playPauseButton.type = "button";
+        playPauseButton.textContent = "❚❚";
+        playPauseButton.setAttribute("aria-label", "Pause video");
+
         const controls = pipDoc.createElement("div");
         controls.className = "timeline-controls";
 
@@ -672,12 +738,14 @@
 
         root.appendChild(pipVideo);
         root.appendChild(subtitleEl);
+        root.appendChild(playPauseButton);
         root.appendChild(controls);
         pipDoc.body.appendChild(root);
 
         state.subtitleEl = subtitleEl;
         state.mirrorVideo = pipVideo;
         state.timelineControlsEl = controls;
+        state.playPauseButtonEl = playPauseButton;
         state.seekBackButtonEl = seekBackButton;
         state.seekForwardButtonEl = seekForwardButton;
         state.seekSliderEl = seekSlider;
@@ -700,6 +768,7 @@
         bindTextTrackListeners(video);
         bindDomSubtitleObserver();
         bindVideoStateListeners(video, pipVideo);
+        bindPlayPauseControl(video, playPauseButton);
         bindSeekControls(video, seekSlider);
 
         // 定時補抓一次字幕，避免部分網站不觸發 cuechange
@@ -712,6 +781,7 @@
 
         updateSubtitle();
         updateSeekUi();
+        updatePlayPauseUi();
 
         const onPiPWindowClosed = () => {
             cleanup();
