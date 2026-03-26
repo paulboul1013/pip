@@ -15,6 +15,8 @@
         sourceVideo: null,
         mirrorVideo: null,
         timelineControlsEl: null,
+        seekBackButtonEl: null,
+        seekForwardButtonEl: null,
         seekSliderEl: null,
         seekCurrentTimeEl: null,
         seekDurationEl: null,
@@ -61,6 +63,8 @@
         state.sourceVideo = null;
         state.mirrorVideo = null;
         state.timelineControlsEl = null;
+        state.seekBackButtonEl = null;
+        state.seekForwardButtonEl = null;
         state.seekSliderEl = null;
         state.seekCurrentTimeEl = null;
         state.seekDurationEl = null;
@@ -254,8 +258,30 @@
         return Math.min(max, Math.max(min, value));
     }
 
+    function seekBy(video, deltaSeconds) {
+        if (!canSeekVideo(video)) return;
+
+        const current = Number.isFinite(video.currentTime) ? video.currentTime : 0;
+        const nextTime = clamp(current + deltaSeconds, 0, video.duration);
+
+        try {
+            video.currentTime = nextTime;
+        } catch (e) { }
+
+        state.seekDragging = false;
+        updateSeekUi();
+        updateSubtitle();
+    }
+
     function updateSeekUi() {
-        if (!state.sourceVideo || !state.seekSliderEl || !state.seekCurrentTimeEl || !state.seekDurationEl) {
+        if (
+            !state.sourceVideo ||
+            !state.seekSliderEl ||
+            !state.seekCurrentTimeEl ||
+            !state.seekDurationEl ||
+            !state.seekBackButtonEl ||
+            !state.seekForwardButtonEl
+        ) {
             return;
         }
 
@@ -264,6 +290,8 @@
 
         if (!canSeekVideo(video)) {
             state.seekSliderEl.disabled = true;
+            state.seekBackButtonEl.disabled = true;
+            state.seekForwardButtonEl.disabled = true;
             state.seekSliderEl.max = "1";
             state.seekSliderEl.value = "0";
             state.seekCurrentTimeEl.textContent = formatTime(current);
@@ -274,6 +302,8 @@
         const duration = video.duration;
         const clampedCurrent = Math.min(duration, Math.max(0, current));
         state.seekSliderEl.disabled = false;
+        state.seekBackButtonEl.disabled = false;
+        state.seekForwardButtonEl.disabled = false;
         state.seekSliderEl.max = String(duration);
 
         if (!state.seekDragging) {
@@ -405,15 +435,27 @@
             commitSeek();
         };
 
+        const onSeekBack = () => {
+            seekBy(video, -10);
+        };
+
+        const onSeekForward = () => {
+            seekBy(video, 10);
+        };
+
         seekSlider.addEventListener("pointerdown", onPointerDown);
         seekSlider.addEventListener("input", onInput);
         seekSlider.addEventListener("pointerup", onPointerUp);
         seekSlider.addEventListener("change", onChange);
+        state.seekBackButtonEl.addEventListener("click", onSeekBack);
+        state.seekForwardButtonEl.addEventListener("click", onSeekForward);
 
         state.videoListeners.push({ target: seekSlider, type: "pointerdown", handler: onPointerDown });
         state.videoListeners.push({ target: seekSlider, type: "input", handler: onInput });
         state.videoListeners.push({ target: seekSlider, type: "pointerup", handler: onPointerUp });
         state.videoListeners.push({ target: seekSlider, type: "change", handler: onChange });
+        state.videoListeners.push({ target: state.seekBackButtonEl, type: "click", handler: onSeekBack });
+        state.videoListeners.push({ target: state.seekForwardButtonEl, type: "click", handler: onSeekForward });
     }
 
     async function openDocumentPiP(video) {
@@ -553,6 +595,23 @@
           font-variant-numeric: tabular-nums;
         }
 
+        .timeline-jump-button {
+          border: 0;
+          min-width: 44px;
+          padding: 6px 8px;
+          border-radius: 6px;
+          background: rgba(255, 255, 255, 0.16);
+          color: #fff;
+          font-size: 12px;
+          line-height: 1;
+          cursor: pointer;
+        }
+
+        .timeline-jump-button:disabled {
+          opacity: 0.5;
+          cursor: not-allowed;
+        }
+
         .timeline-slider {
           flex: 1;
           margin: 0;
@@ -584,6 +643,12 @@
         const controls = pipDoc.createElement("div");
         controls.className = "timeline-controls";
 
+        const seekBackButton = pipDoc.createElement("button");
+        seekBackButton.className = "timeline-jump-button";
+        seekBackButton.type = "button";
+        seekBackButton.textContent = "-10s";
+        seekBackButton.setAttribute("aria-label", "Seek backward 10 seconds");
+
         const currentTimeEl = pipDoc.createElement("span");
         currentTimeEl.className = "timeline-time";
         currentTimeEl.textContent = "0:00";
@@ -601,9 +666,17 @@
         durationEl.className = "timeline-time";
         durationEl.textContent = "--:--";
 
+        const seekForwardButton = pipDoc.createElement("button");
+        seekForwardButton.className = "timeline-jump-button";
+        seekForwardButton.type = "button";
+        seekForwardButton.textContent = "+10s";
+        seekForwardButton.setAttribute("aria-label", "Seek forward 10 seconds");
+
+        controls.appendChild(seekBackButton);
         controls.appendChild(currentTimeEl);
         controls.appendChild(seekSlider);
         controls.appendChild(durationEl);
+        controls.appendChild(seekForwardButton);
 
         root.appendChild(pipVideo);
         root.appendChild(subtitleEl);
@@ -614,6 +687,8 @@
         state.subtitleEl = subtitleEl;
         state.mirrorVideo = pipVideo;
         state.timelineControlsEl = controls;
+        state.seekBackButtonEl = seekBackButton;
+        state.seekForwardButtonEl = seekForwardButton;
         state.seekSliderEl = seekSlider;
         state.seekCurrentTimeEl = currentTimeEl;
         state.seekDurationEl = durationEl;
