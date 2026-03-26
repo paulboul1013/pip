@@ -15,12 +15,6 @@
         sourceVideo: null,
         mirrorVideo: null,
         timelineControlsEl: null,
-        timelineDragHandleEl: null,
-        timelinePosition: null,
-        timelineDragging: false,
-        timelineDragPointerId: null,
-        timelineDragOffsetX: 0,
-        timelineDragOffsetY: 0,
         seekSliderEl: null,
         seekCurrentTimeEl: null,
         seekDurationEl: null,
@@ -32,8 +26,6 @@
         lastSubtitleText: "",
         subtitlePollTimer: null
     };
-    const TIMELINE_POSITION_STORAGE_KEY = "__pipTimelinePosition_v1";
-
     function cleanup() {
         if (state.cleanupDone) return;
         state.cleanupDone = true;
@@ -69,12 +61,6 @@
         state.sourceVideo = null;
         state.mirrorVideo = null;
         state.timelineControlsEl = null;
-        state.timelineDragHandleEl = null;
-        state.timelinePosition = null;
-        state.timelineDragging = false;
-        state.timelineDragPointerId = null;
-        state.timelineDragOffsetX = 0;
-        state.timelineDragOffsetY = 0;
         state.seekSliderEl = null;
         state.seekCurrentTimeEl = null;
         state.seekDurationEl = null;
@@ -268,68 +254,6 @@
         return Math.min(max, Math.max(min, value));
     }
 
-    function loadTimelinePosition() {
-        try {
-            const raw = localStorage.getItem(TIMELINE_POSITION_STORAGE_KEY);
-            if (!raw) return null;
-            const parsed = JSON.parse(raw);
-            if (!parsed || !Number.isFinite(parsed.x) || !Number.isFinite(parsed.y)) {
-                return null;
-            }
-            return { x: parsed.x, y: parsed.y };
-        } catch (e) {
-            return null;
-        }
-    }
-
-    function saveTimelinePosition(position) {
-        if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
-            return;
-        }
-
-        try {
-            localStorage.setItem(TIMELINE_POSITION_STORAGE_KEY, JSON.stringify(position));
-        } catch (e) { }
-    }
-
-    function getDefaultTimelinePosition(pipWindow, controls) {
-        const margin = 10;
-        const width = controls.offsetWidth || 0;
-        const height = controls.offsetHeight || 0;
-        const maxX = Math.max(margin, pipWindow.innerWidth - width - margin);
-        const maxY = Math.max(margin, pipWindow.innerHeight - height - margin);
-        const centeredX = (pipWindow.innerWidth - width) / 2;
-
-        return {
-            x: clamp(centeredX, margin, maxX),
-            y: maxY
-        };
-    }
-
-    function applyTimelinePosition(position, options = {}) {
-        const shouldPersist = options.persist !== false;
-
-        if (!state.pipWindow || !state.timelineControlsEl || !position) {
-            return;
-        }
-
-        const margin = 10;
-        const controls = state.timelineControlsEl;
-        const width = controls.offsetWidth || 0;
-        const height = controls.offsetHeight || 0;
-        const maxX = Math.max(margin, state.pipWindow.innerWidth - width - margin);
-        const maxY = Math.max(margin, state.pipWindow.innerHeight - height - margin);
-        const nextX = clamp(position.x, margin, maxX);
-        const nextY = clamp(position.y, margin, maxY);
-
-        state.timelinePosition = { x: nextX, y: nextY };
-        controls.style.transform = `translate(${Math.round(nextX)}px, ${Math.round(nextY)}px)`;
-
-        if (shouldPersist) {
-            saveTimelinePosition(state.timelinePosition);
-        }
-    }
-
     function updateSeekUi() {
         if (!state.sourceVideo || !state.seekSliderEl || !state.seekCurrentTimeEl || !state.seekDurationEl) {
             return;
@@ -492,87 +416,6 @@
         state.videoListeners.push({ target: seekSlider, type: "change", handler: onChange });
     }
 
-    function bindTimelineDragControls(pipWindow, controls, dragHandle) {
-        const pipDoc = pipWindow.document;
-
-        const endDrag = (persistPosition) => {
-            if (!state.timelineDragging) return;
-
-            const pointerId = state.timelineDragPointerId;
-            state.timelineDragging = false;
-            state.timelineDragPointerId = null;
-            controls.classList.remove("dragging");
-
-            if (Number.isFinite(pointerId) && dragHandle.hasPointerCapture?.(pointerId)) {
-                dragHandle.releasePointerCapture(pointerId);
-            }
-
-            if (persistPosition && state.timelinePosition) {
-                saveTimelinePosition(state.timelinePosition);
-            }
-        };
-
-        const onPointerDown = (event) => {
-            if (event.button !== 0) return;
-
-            const rect = controls.getBoundingClientRect();
-            state.timelineDragging = true;
-            state.timelineDragPointerId = event.pointerId;
-            state.timelineDragOffsetX = event.clientX - rect.left;
-            state.timelineDragOffsetY = event.clientY - rect.top;
-            controls.classList.add("dragging");
-            dragHandle.setPointerCapture?.(event.pointerId);
-            event.preventDefault();
-        };
-
-        const onPointerMove = (event) => {
-            if (!state.timelineDragging || event.pointerId !== state.timelineDragPointerId) {
-                return;
-            }
-
-            applyTimelinePosition({
-                x: event.clientX - state.timelineDragOffsetX,
-                y: event.clientY - state.timelineDragOffsetY
-            }, { persist: false });
-
-            event.preventDefault();
-        };
-
-        const onPointerUp = (event) => {
-            if (!state.timelineDragging || event.pointerId !== state.timelineDragPointerId) {
-                return;
-            }
-            endDrag(true);
-        };
-
-        const onPointerCancel = (event) => {
-            if (!state.timelineDragging || event.pointerId !== state.timelineDragPointerId) {
-                return;
-            }
-            endDrag(false);
-            if (state.timelinePosition) {
-                applyTimelinePosition(state.timelinePosition, { persist: false });
-            }
-        };
-
-        const onResize = () => {
-            if (!state.timelinePosition) return;
-            applyTimelinePosition(state.timelinePosition, { persist: false });
-        };
-
-        dragHandle.addEventListener("pointerdown", onPointerDown);
-        pipDoc.addEventListener("pointermove", onPointerMove);
-        pipDoc.addEventListener("pointerup", onPointerUp);
-        pipDoc.addEventListener("pointercancel", onPointerCancel);
-        pipWindow.addEventListener("resize", onResize);
-
-        state.videoListeners.push({ target: dragHandle, type: "pointerdown", handler: onPointerDown });
-        state.videoListeners.push({ target: pipDoc, type: "pointermove", handler: onPointerMove });
-        state.videoListeners.push({ target: pipDoc, type: "pointerup", handler: onPointerUp });
-        state.videoListeners.push({ target: pipDoc, type: "pointercancel", handler: onPointerCancel });
-        state.videoListeners.push({ target: pipWindow, type: "resize", handler: onResize });
-    }
-
     async function openDocumentPiP(video) {
         if (!window.documentPictureInPicture?.requestWindow) {
             alert("目前瀏覽器不支援無網址列 PiP 視窗（Document PiP）。");
@@ -611,10 +454,14 @@
         state.sourceVideo = video;
 
         const pipDoc = pipWindow.document;
-        pipDoc.head.innerHTML = `
-      <meta charset="utf-8">
-      <title>PiP Subtitle Window</title>
-      <style>
+        const metaEl = pipDoc.createElement("meta");
+        metaEl.setAttribute("charset", "utf-8");
+
+        const titleEl = pipDoc.createElement("title");
+        titleEl.textContent = "PiP Subtitle Window";
+
+        const styleEl = pipDoc.createElement("style");
+        styleEl.textContent = `
         html, body {
           margin: 0;
           padding: 0;
@@ -681,8 +528,8 @@
 
         .timeline-controls {
           position: absolute;
-          left: 0;
-          top: 0;
+          left: 50%;
+          bottom: 10px;
           z-index: 3;
           display: flex;
           align-items: center;
@@ -693,35 +540,7 @@
           box-sizing: border-box;
           width: min(560px, calc(100% - 20px));
           max-width: calc(100% - 20px);
-          transform: translate(10px, 10px);
-        }
-
-        .timeline-controls.dragging {
-          cursor: grabbing;
-          background: rgba(0, 0, 0, 0.75);
-        }
-
-        .timeline-drag-handle {
-          border: 0;
-          background: rgba(255, 255, 255, 0.16);
-          color: #fff;
-          border-radius: 6px;
-          font-size: 11px;
-          line-height: 1;
-          padding: 6px 8px;
-          cursor: grab;
-          user-select: none;
-          touch-action: none;
-          flex: 0 0 auto;
-        }
-
-        .timeline-drag-handle:active {
-          cursor: grabbing;
-        }
-
-        .timeline-drag-handle:focus-visible {
-          outline: 2px solid rgba(255, 255, 255, 0.9);
-          outline-offset: 1px;
+          transform: translateX(-50%);
         }
 
         .timeline-time {
@@ -743,8 +562,8 @@
         .timeline-slider:disabled {
           opacity: 0.5;
         }
-      </style>
-    `;
+      `;
+        pipDoc.head.replaceChildren(metaEl, titleEl, styleEl);
 
         const root = pipDoc.createElement("div");
         root.className = "pip-root";
@@ -765,12 +584,6 @@
         const controls = pipDoc.createElement("div");
         controls.className = "timeline-controls";
 
-        const dragHandle = pipDoc.createElement("button");
-        dragHandle.className = "timeline-drag-handle";
-        dragHandle.type = "button";
-        dragHandle.textContent = "Move";
-        dragHandle.setAttribute("aria-label", "Move timeline controls");
-
         const currentTimeEl = pipDoc.createElement("span");
         currentTimeEl.className = "timeline-time";
         currentTimeEl.textContent = "0:00";
@@ -788,7 +601,6 @@
         durationEl.className = "timeline-time";
         durationEl.textContent = "--:--";
 
-        controls.appendChild(dragHandle);
         controls.appendChild(currentTimeEl);
         controls.appendChild(seekSlider);
         controls.appendChild(durationEl);
@@ -802,7 +614,6 @@
         state.subtitleEl = subtitleEl;
         state.mirrorVideo = pipVideo;
         state.timelineControlsEl = controls;
-        state.timelineDragHandleEl = dragHandle;
         state.seekSliderEl = seekSlider;
         state.seekCurrentTimeEl = currentTimeEl;
         state.seekDurationEl = durationEl;
@@ -824,13 +635,6 @@
         bindDomSubtitleObserver();
         bindVideoStateListeners(video, pipVideo);
         bindSeekControls(video, seekSlider);
-        bindTimelineDragControls(pipWindow, controls, dragHandle);
-
-        const storedTimelinePosition = loadTimelinePosition();
-        applyTimelinePosition(
-            storedTimelinePosition || getDefaultTimelinePosition(pipWindow, controls),
-            { persist: false }
-        );
 
         // 定時補抓一次字幕，避免部分網站不觸發 cuechange
         state.subtitlePollTimer = setInterval(updateSubtitle, 250);
