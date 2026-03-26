@@ -583,6 +583,15 @@
           width: min(560px, calc(100% - 20px));
           max-width: calc(100% - 20px);
           transform: translateX(-50%);
+          opacity: 0;
+          pointer-events: none;
+          transition: opacity 0.16s ease;
+        }
+
+        .pip-root:hover .timeline-controls,
+        .timeline-controls:focus-within {
+          opacity: 1;
+          pointer-events: auto;
         }
 
         .timeline-time {
