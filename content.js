@@ -15,6 +15,8 @@
         sourceVideo: null,
         mirrorVideo: null,
         timelineControlsEl: null,
+        subtitleRaised: false,
+        subtitleResizeObserver: null,
         playPauseButtonEl: null,
         seekBackButtonEl: null,
         seekForwardButtonEl: null,
@@ -53,6 +55,11 @@
             state.subtitlePollTimer = null;
         }
 
+        if (state.subtitleResizeObserver) {
+            state.subtitleResizeObserver.disconnect();
+            state.subtitleResizeObserver = null;
+        }
+
         try {
             if (state.pipWindow && !state.pipWindow.closed) {
                 state.pipWindow.close();
@@ -64,6 +71,7 @@
         state.sourceVideo = null;
         state.mirrorVideo = null;
         state.timelineControlsEl = null;
+        state.subtitleRaised = false;
         state.playPauseButtonEl = null;
         state.seekBackButtonEl = null;
         state.seekForwardButtonEl = null;
@@ -258,6 +266,54 @@
 
     function clamp(value, min, max) {
         return Math.min(max, Math.max(min, value));
+    }
+
+    const SUBTITLE_BASE_BOTTOM = 12;
+    const SUBTITLE_TIMELINE_GAP = 8;
+    const TIMELINE_BOTTOM_FALLBACK = 10;
+
+    function parsePx(value, fallback = 0) {
+        const parsed = Number.parseFloat(value);
+        return Number.isFinite(parsed) ? parsed : fallback;
+    }
+
+    function getRaisedSubtitleBottom() {
+        if (!state.timelineControlsEl) return SUBTITLE_BASE_BOTTOM;
+
+        const controlsRect = state.timelineControlsEl.getBoundingClientRect();
+        const computedStyle = state.pipWindow?.getComputedStyle
+            ? state.pipWindow.getComputedStyle(state.timelineControlsEl)
+            : null;
+        const controlsBottom = computedStyle
+            ? parsePx(computedStyle.bottom, TIMELINE_BOTTOM_FALLBACK)
+            : TIMELINE_BOTTOM_FALLBACK;
+        const controlsHeight = Number.isFinite(controlsRect.height)
+            ? controlsRect.height
+            : state.timelineControlsEl.offsetHeight;
+
+        if (!Number.isFinite(controlsHeight) || controlsHeight <= 0) {
+            return SUBTITLE_BASE_BOTTOM;
+        }
+
+        return Math.max(
+            SUBTITLE_BASE_BOTTOM,
+            Math.round(controlsBottom + controlsHeight + SUBTITLE_TIMELINE_GAP)
+        );
+    }
+
+    function updateSubtitleBottom() {
+        if (!state.subtitleEl) return;
+
+        const nextBottom = state.subtitleRaised
+            ? getRaisedSubtitleBottom()
+            : SUBTITLE_BASE_BOTTOM;
+
+        state.subtitleEl.style.bottom = `${nextBottom}px`;
+    }
+
+    function setSubtitleRaised(raised) {
+        state.subtitleRaised = Boolean(raised);
+        updateSubtitleBottom();
     }
 
     function seekBy(video, deltaSeconds) {
@@ -488,6 +544,59 @@
         state.videoListeners.push({ target: button, type: "click", handler: onClick });
     }
 
+    function bindSubtitlePositionBehavior(pipWindow, root) {
+        const onPointerEnter = () => {
+            setSubtitleRaised(true);
+        };
+
+        const onPointerLeave = () => {
+            setSubtitleRaised(false);
+        };
+
+        const onFocusIn = () => {
+            setSubtitleRaised(true);
+        };
+
+        const onFocusOut = () => {
+            const activeEl = root.ownerDocument?.activeElement;
+            if (!activeEl || !root.contains(activeEl)) {
+                setSubtitleRaised(false);
+            }
+        };
+
+        const onWindowResize = () => {
+            updateSubtitleBottom();
+        };
+
+        root.addEventListener("pointerenter", onPointerEnter);
+        root.addEventListener("pointerleave", onPointerLeave);
+        root.addEventListener("focusin", onFocusIn);
+        root.addEventListener("focusout", onFocusOut);
+        pipWindow.addEventListener("resize", onWindowResize);
+
+        state.videoListeners.push({ target: root, type: "pointerenter", handler: onPointerEnter });
+        state.videoListeners.push({ target: root, type: "pointerleave", handler: onPointerLeave });
+        state.videoListeners.push({ target: root, type: "focusin", handler: onFocusIn });
+        state.videoListeners.push({ target: root, type: "focusout", handler: onFocusOut });
+        state.videoListeners.push({ target: pipWindow, type: "resize", handler: onWindowResize });
+
+        const ResizeObserverCtor = pipWindow.ResizeObserver || window.ResizeObserver;
+        if (typeof ResizeObserverCtor === "function") {
+            const resizeObserver = new ResizeObserverCtor(() => {
+                updateSubtitleBottom();
+            });
+
+            resizeObserver.observe(root);
+            if (state.timelineControlsEl) {
+                resizeObserver.observe(state.timelineControlsEl);
+            }
+
+            state.subtitleResizeObserver = resizeObserver;
+        }
+
+        setSubtitleRaised(false);
+    }
+
     async function openDocumentPiP(video) {
         if (!window.documentPictureInPicture?.requestWindow) {
             alert("目前瀏覽器不支援無網址列 PiP 視窗（Document PiP）。");
@@ -563,7 +672,7 @@
           position: absolute;
           left: 0;
           right: 0;
-          bottom: 56px;
+          bottom: 12px;
           padding: 0 16px;
           box-sizing: border-box;
           text-align: center;
@@ -582,7 +691,7 @@
           white-space: pre-line;
           pointer-events: none;
           opacity: 0;
-          transition: opacity 0.12s ease;
+          transition: opacity 0.12s ease, bottom 0.12s ease;
         }
 
         .pip-play-pause-button {
@@ -770,6 +879,7 @@
         bindVideoStateListeners(video, pipVideo);
         bindPlayPauseControl(video, playPauseButton);
         bindSeekControls(video, seekSlider);
+        bindSubtitlePositionBehavior(pipWindow, root);
 
         // 定時補抓一次字幕，避免部分網站不觸發 cuechange
         state.subtitlePollTimer = setInterval(updateSubtitle, 250);
