@@ -700,13 +700,13 @@
           top: 50%;
           transform: translate(-50%, -50%);
           z-index: 3;
-          width: 68px;
-          height: 68px;
+          width: 56px;
+          height: 56px;
           border: 0;
           border-radius: 999px;
           background: rgba(0, 0, 0, 0.55);
           color: #fff;
-          font-size: 28px;
+          font-size: 22px;
           line-height: 1;
           display: flex;
           align-items: center;
