@@ -18,11 +18,13 @@
         subtitleRaised: false,
         subtitleResizeObserver: null,
         playPauseButtonEl: null,
+        muteButtonEl: null,
         seekBackButtonEl: null,
         seekForwardButtonEl: null,
         seekSliderEl: null,
         seekCurrentTimeEl: null,
         seekDurationEl: null,
+        lastUnmutedVolume: 1,
         seekDragging: false,
         textTrackListeners: [],
         videoListeners: [],
@@ -73,11 +75,13 @@
         state.timelineControlsEl = null;
         state.subtitleRaised = false;
         state.playPauseButtonEl = null;
+        state.muteButtonEl = null;
         state.seekBackButtonEl = null;
         state.seekForwardButtonEl = null;
         state.seekSliderEl = null;
         state.seekCurrentTimeEl = null;
         state.seekDurationEl = null;
+        state.lastUnmutedVolume = 1;
         state.seekDragging = false;
 
         window.__pipSubtitleExtensionRunning = false;
@@ -340,6 +344,19 @@
         state.playPauseButtonEl.setAttribute("title", isPaused ? "Play" : "Pause");
     }
 
+    function isVideoMuted(video) {
+        return video.muted || video.volume <= 0.0001;
+    }
+
+    function updateMuteUi() {
+        if (!state.sourceVideo || !state.muteButtonEl) return;
+
+        const muted = isVideoMuted(state.sourceVideo);
+        state.muteButtonEl.textContent = muted ? "🔇" : "🔊";
+        state.muteButtonEl.setAttribute("aria-label", muted ? "Unmute video" : "Mute video");
+        state.muteButtonEl.setAttribute("title", muted ? "Unmute" : "Mute");
+    }
+
     function updateSeekUi() {
         if (
             !state.sourceVideo ||
@@ -430,6 +447,12 @@
         const syncMutedState = () => {
             // PiP 視窗中的鏡像畫面保持靜音，避免雙重聲音
             pipVideo.muted = true;
+
+            if (!video.muted && Number.isFinite(video.volume) && video.volume > 0.0001) {
+                state.lastUnmutedVolume = video.volume;
+            }
+
+            updateMuteUi();
         };
 
         const syncRate = () => {
@@ -457,6 +480,37 @@
             video.addEventListener(type, handler);
             state.videoListeners.push({ target: video, type, handler });
         }
+    }
+
+    function bindMuteControl(video, button) {
+        const onClick = () => {
+            const currentlyMuted = isVideoMuted(video);
+
+            if (currentlyMuted) {
+                const restoreVolume = (
+                    Number.isFinite(state.lastUnmutedVolume) &&
+                    state.lastUnmutedVolume > 0.0001
+                ) ? state.lastUnmutedVolume : 1;
+
+                try {
+                    video.muted = false;
+                    video.volume = restoreVolume;
+                } catch (e) { }
+            } else {
+                if (Number.isFinite(video.volume) && video.volume > 0.0001) {
+                    state.lastUnmutedVolume = video.volume;
+                }
+
+                try {
+                    video.muted = true;
+                } catch (e) { }
+            }
+
+            updateMuteUi();
+        };
+
+        button.addEventListener("click", onClick);
+        state.videoListeners.push({ target: button, type: "click", handler: onClick });
     }
 
     function bindSeekControls(video, seekSlider) {
@@ -772,6 +826,28 @@
           cursor: pointer;
         }
 
+        .timeline-icon-button {
+          border: 0;
+          width: 32px;
+          height: 28px;
+          padding: 0;
+          border-radius: 6px;
+          background: rgba(255, 255, 255, 0.16);
+          color: #fff;
+          font-size: 14px;
+          line-height: 1;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+          flex-shrink: 0;
+        }
+
+        .timeline-icon-button:disabled {
+          opacity: 0.5;
+          cursor: not-allowed;
+        }
+
         .timeline-jump-button:disabled {
           opacity: 0.5;
           cursor: not-allowed;
@@ -810,6 +886,12 @@
         const controls = pipDoc.createElement("div");
         controls.className = "timeline-controls";
 
+        const muteButton = pipDoc.createElement("button");
+        muteButton.className = "timeline-icon-button";
+        muteButton.type = "button";
+        muteButton.textContent = "🔊";
+        muteButton.setAttribute("aria-label", "Mute video");
+
         const seekBackButton = pipDoc.createElement("button");
         seekBackButton.className = "timeline-jump-button";
         seekBackButton.type = "button";
@@ -839,6 +921,7 @@
         seekForwardButton.textContent = "+10s";
         seekForwardButton.setAttribute("aria-label", "Seek forward 10 seconds");
 
+        controls.appendChild(muteButton);
         controls.appendChild(seekBackButton);
         controls.appendChild(currentTimeEl);
         controls.appendChild(seekSlider);
@@ -855,11 +938,16 @@
         state.mirrorVideo = pipVideo;
         state.timelineControlsEl = controls;
         state.playPauseButtonEl = playPauseButton;
+        state.muteButtonEl = muteButton;
         state.seekBackButtonEl = seekBackButton;
         state.seekForwardButtonEl = seekForwardButton;
         state.seekSliderEl = seekSlider;
         state.seekCurrentTimeEl = currentTimeEl;
         state.seekDurationEl = durationEl;
+
+        if (Number.isFinite(video.volume) && video.volume > 0.0001) {
+            state.lastUnmutedVolume = video.volume;
+        }
 
         try {
             const stream = video.captureStream();
@@ -878,6 +966,7 @@
         bindDomSubtitleObserver();
         bindVideoStateListeners(video, pipVideo);
         bindPlayPauseControl(video, playPauseButton);
+        bindMuteControl(video, muteButton);
         bindSeekControls(video, seekSlider);
         bindSubtitlePositionBehavior(pipWindow, root);
 
@@ -892,6 +981,7 @@
         updateSubtitle();
         updateSeekUi();
         updatePlayPauseUi();
+        updateMuteUi();
 
         const onPiPWindowClosed = () => {
             cleanup();
