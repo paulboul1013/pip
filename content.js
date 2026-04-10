@@ -1,4 +1,7 @@
 (() => {
+    const suppressNoVideoAlertOnce = window.__pipSubtitleSuppressNoVideoAlertOnce === true;
+    window.__pipSubtitleSuppressNoVideoAlertOnce = false;
+
     if (window.__pipSubtitleExtensionRunning) {
         // 再按一次：如果已經有開，就關掉
         if (window.__pipSubtitleExtensionCleanup) {
@@ -21,6 +24,7 @@
         muteButtonEl: null,
         seekBackButtonEl: null,
         seekForwardButtonEl: null,
+        returnToPageButtonEl: null,
         seekSliderEl: null,
         seekCurrentTimeEl: null,
         seekDurationEl: null,
@@ -78,6 +82,7 @@
         state.muteButtonEl = null;
         state.seekBackButtonEl = null;
         state.seekForwardButtonEl = null;
+        state.returnToPageButtonEl = null;
         state.seekSliderEl = null;
         state.seekCurrentTimeEl = null;
         state.seekDurationEl = null;
@@ -598,6 +603,36 @@
         state.videoListeners.push({ target: button, type: "click", handler: onClick });
     }
 
+    function bindReturnToPageControl(button) {
+        const onClick = () => {
+            const sourceVideo = state.sourceVideo;
+            window.__pipSubtitleSuppressNoVideoAlertOnce = true;
+
+            cleanup();
+
+            if (!sourceVideo || !sourceVideo.isConnected) return;
+
+            try {
+                sourceVideo.scrollIntoView({
+                    behavior: "smooth",
+                    block: "center",
+                    inline: "nearest"
+                });
+            } catch (e) { }
+
+            try {
+                sourceVideo.focus({ preventScroll: true });
+            } catch (e) { }
+
+            try {
+                window.focus();
+            } catch (e) { }
+        };
+
+        button.addEventListener("click", onClick);
+        state.videoListeners.push({ target: button, type: "click", handler: onClick });
+    }
+
     function bindSubtitlePositionBehavior(pipWindow, root) {
         const onPointerEnter = () => {
             setSubtitleRaised(true);
@@ -862,6 +897,31 @@
         .timeline-slider:disabled {
           opacity: 0.5;
         }
+
+        .pip-return-button {
+          position: absolute;
+          top: 10px;
+          left: 10px;
+          z-index: 4;
+          width: 32px;
+          height: 32px;
+          padding: 0;
+          border: 0;
+          border-radius: 999px;
+          background: rgba(0, 0, 0, 0.58);
+          color: #fff;
+          font-size: 17px;
+          line-height: 1;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          cursor: pointer;
+        }
+
+        .pip-return-button:hover,
+        .pip-return-button:focus-visible {
+          background: rgba(0, 0, 0, 0.75);
+        }
       `;
         pipDoc.head.replaceChildren(metaEl, titleEl, styleEl);
 
@@ -876,6 +936,13 @@
 
         const subtitleEl = pipDoc.createElement("div");
         subtitleEl.className = "subtitle-layer";
+
+        const returnToPageButton = pipDoc.createElement("button");
+        returnToPageButton.className = "pip-return-button";
+        returnToPageButton.type = "button";
+        returnToPageButton.textContent = "↖";
+        returnToPageButton.setAttribute("aria-label", "Close PiP and return to video");
+        returnToPageButton.setAttribute("title", "回到影片位置並關閉 PiP");
 
         const playPauseButton = pipDoc.createElement("button");
         playPauseButton.className = "pip-play-pause-button";
@@ -930,6 +997,7 @@
 
         root.appendChild(pipVideo);
         root.appendChild(subtitleEl);
+        root.appendChild(returnToPageButton);
         root.appendChild(playPauseButton);
         root.appendChild(controls);
         pipDoc.body.appendChild(root);
@@ -941,6 +1009,7 @@
         state.muteButtonEl = muteButton;
         state.seekBackButtonEl = seekBackButton;
         state.seekForwardButtonEl = seekForwardButton;
+        state.returnToPageButtonEl = returnToPageButton;
         state.seekSliderEl = seekSlider;
         state.seekCurrentTimeEl = currentTimeEl;
         state.seekDurationEl = durationEl;
@@ -966,6 +1035,7 @@
         bindDomSubtitleObserver();
         bindVideoStateListeners(video, pipVideo);
         bindPlayPauseControl(video, playPauseButton);
+        bindReturnToPageControl(returnToPageButton);
         bindMuteControl(video, muteButton);
         bindSeekControls(video, seekSlider);
         bindSubtitlePositionBehavior(pipWindow, root);
@@ -995,7 +1065,9 @@
             const video = findBestVideo();
 
             if (!video) {
-                alert("這個頁面沒有找到可用的影片。");
+                if (window.top === window && !suppressNoVideoAlertOnce) {
+                    alert("這個頁面沒有找到可用的影片。");
+                }
                 cleanup();
                 return;
             }
