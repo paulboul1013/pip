@@ -30,6 +30,10 @@
         seekDurationEl: null,
         lastUnmutedVolume: 1,
         seekDragging: false,
+        pipAspectRatio: null,
+        pipLastInnerWidth: null,
+        pipLastInnerHeight: null,
+        pipAspectResizing: false,
         textTrackListeners: [],
         videoListeners: [],
         mutationObserver: null,
@@ -88,6 +92,10 @@
         state.seekDurationEl = null;
         state.lastUnmutedVolume = 1;
         state.seekDragging = false;
+        state.pipAspectRatio = null;
+        state.pipLastInnerWidth = null;
+        state.pipLastInnerHeight = null;
+        state.pipAspectResizing = false;
 
         window.__pipSubtitleExtensionRunning = false;
         window.__pipSubtitleExtensionCleanup = null;
@@ -603,6 +611,73 @@
         state.videoListeners.push({ target: button, type: "click", handler: onClick });
     }
 
+    function enforcePipAspectRatio(pipWindow) {
+        if (!Number.isFinite(state.pipAspectRatio) || state.pipAspectRatio <= 0) return;
+        if (state.pipAspectResizing) return;
+
+        const currentInnerWidth = Math.round(pipWindow.innerWidth || 0);
+        const currentInnerHeight = Math.round(pipWindow.innerHeight || 0);
+        if (currentInnerWidth <= 0 || currentInnerHeight <= 0) return;
+
+        if (!Number.isFinite(state.pipLastInnerWidth) || !Number.isFinite(state.pipLastInnerHeight)) {
+            state.pipLastInnerWidth = currentInnerWidth;
+            state.pipLastInnerHeight = currentInnerHeight;
+            return;
+        }
+
+        const expectedHeightByWidth = Math.round(currentInnerWidth / state.pipAspectRatio);
+        const expectedWidthByHeight = Math.round(currentInnerHeight * state.pipAspectRatio);
+
+        const widthDelta = Math.abs(currentInnerWidth - state.pipLastInnerWidth);
+        const heightDelta = Math.abs(currentInnerHeight - state.pipLastInnerHeight);
+
+        let targetInnerWidth = currentInnerWidth;
+        let targetInnerHeight = currentInnerHeight;
+
+        // 強制等比：不論使用者拉哪個邊，最後都回到等比尺寸。
+        if (widthDelta > heightDelta) {
+            targetInnerHeight = expectedHeightByWidth;
+        } else if (heightDelta > widthDelta) {
+            targetInnerWidth = expectedWidthByHeight;
+        } else {
+            targetInnerHeight = expectedHeightByWidth;
+        }
+
+        targetInnerWidth = Math.max(180, Math.round(targetInnerWidth));
+        targetInnerHeight = Math.max(120, Math.round(targetInnerHeight));
+
+        if (targetInnerWidth === currentInnerWidth && targetInnerHeight === currentInnerHeight) {
+            state.pipLastInnerWidth = currentInnerWidth;
+            state.pipLastInnerHeight = currentInnerHeight;
+            return;
+        }
+
+        if (typeof pipWindow.resizeTo !== "function") {
+            state.pipLastInnerWidth = currentInnerWidth;
+            state.pipLastInnerHeight = currentInnerHeight;
+            return;
+        }
+
+        const frameWidth = Math.max(0, (pipWindow.outerWidth || 0) - currentInnerWidth);
+        const frameHeight = Math.max(0, (pipWindow.outerHeight || 0) - currentInnerHeight);
+
+        state.pipAspectResizing = true;
+        state.pipLastInnerWidth = targetInnerWidth;
+        state.pipLastInnerHeight = targetInnerHeight;
+        try {
+            pipWindow.resizeTo(targetInnerWidth + frameWidth, targetInnerHeight + frameHeight);
+        } catch (e) {
+            state.pipAspectResizing = false;
+            return;
+        }
+
+        setTimeout(() => {
+            state.pipAspectResizing = false;
+            state.pipLastInnerWidth = Math.round(pipWindow.innerWidth || targetInnerWidth);
+            state.pipLastInnerHeight = Math.round(pipWindow.innerHeight || targetInnerHeight);
+        }, 40);
+    }
+
     function bindReturnToPageControl(button) {
         const onClick = () => {
             const sourceVideo = state.sourceVideo;
@@ -654,6 +729,7 @@
         };
 
         const onWindowResize = () => {
+            enforcePipAspectRatio(pipWindow);
             updateSubtitleBottom();
         };
 
@@ -722,6 +798,10 @@
 
         state.pipWindow = pipWindow;
         state.sourceVideo = video;
+        state.pipAspectRatio = aspect;
+        state.pipLastInnerWidth = Math.round(pipWindow.innerWidth || width);
+        state.pipLastInnerHeight = Math.round(pipWindow.innerHeight || height);
+        state.pipAspectResizing = false;
 
         const pipDoc = pipWindow.document;
         const metaEl = pipDoc.createElement("meta");
