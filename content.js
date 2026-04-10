@@ -35,12 +35,30 @@
         pipLastInnerHeight: null,
         pipAspectResizing: false,
         textTrackListeners: [],
+        sourceVideoListeners: [],
         videoListeners: [],
         mutationObserver: null,
         cleanupDone: false,
         lastSubtitleText: "",
-        subtitlePollTimer: null
+        subtitlePollTimer: null,
+        sourceSwitchTimer: null,
+        sourceSwitchInProgress: false
     };
+
+    function clearTextTrackListeners() {
+        for (const { track, handler } of state.textTrackListeners) {
+            track.removeEventListener("cuechange", handler);
+        }
+        state.textTrackListeners = [];
+    }
+
+    function clearSourceVideoListeners() {
+        for (const { target, type, handler } of state.sourceVideoListeners) {
+            target.removeEventListener(type, handler);
+        }
+        state.sourceVideoListeners = [];
+    }
+
     function cleanup() {
         if (state.cleanupDone) return;
         state.cleanupDone = true;
@@ -50,10 +68,8 @@
         }
         state.videoListeners = [];
 
-        for (const { track, handler } of state.textTrackListeners) {
-            track.removeEventListener("cuechange", handler);
-        }
-        state.textTrackListeners = [];
+        clearTextTrackListeners();
+        clearSourceVideoListeners();
 
         if (state.mutationObserver) {
             state.mutationObserver.disconnect();
@@ -63,6 +79,11 @@
         if (state.subtitlePollTimer) {
             clearInterval(state.subtitlePollTimer);
             state.subtitlePollTimer = null;
+        }
+
+        if (state.sourceSwitchTimer) {
+            clearInterval(state.sourceSwitchTimer);
+            state.sourceSwitchTimer = null;
         }
 
         if (state.subtitleResizeObserver) {
@@ -96,6 +117,7 @@
         state.pipLastInnerWidth = null;
         state.pipLastInnerHeight = null;
         state.pipAspectResizing = false;
+        state.sourceSwitchInProgress = false;
 
         window.__pipSubtitleExtensionRunning = false;
         window.__pipSubtitleExtensionCleanup = null;
@@ -422,6 +444,96 @@
         }
     }
 
+    function getVideoAspectRatio(video) {
+        if (!video) return null;
+        if (video.videoWidth > 0 && video.videoHeight > 0) {
+            return video.videoWidth / video.videoHeight;
+        }
+        return null;
+    }
+
+    async function attachMirrorStreamFromVideo(video) {
+        if (!video || !state.mirrorVideo || typeof video.captureStream !== "function") {
+            return false;
+        }
+
+        try {
+            const stream = video.captureStream();
+            state.mirrorVideo.srcObject = stream;
+            state.mirrorVideo.playbackRate = video.playbackRate || 1;
+            await state.mirrorVideo.play().catch(() => { });
+            return true;
+        } catch (err) {
+            console.warn("[PiP] 切換來源影片 captureStream 失敗：", err);
+            return false;
+        }
+    }
+
+    async function switchSourceVideo(nextVideo) {
+        if (!nextVideo || nextVideo === state.sourceVideo || state.sourceSwitchInProgress) return;
+        if (nextVideo.disablePictureInPicture) return;
+
+        state.sourceSwitchInProgress = true;
+        try {
+            const streamReady = await attachMirrorStreamFromVideo(nextVideo);
+            if (!streamReady) return;
+
+            clearSourceVideoListeners();
+            clearTextTrackListeners();
+
+            state.sourceVideo = nextVideo;
+            state.seekDragging = false;
+
+            const nextAspect = getVideoAspectRatio(nextVideo);
+            if (Number.isFinite(nextAspect) && nextAspect > 0) {
+                state.pipAspectRatio = nextAspect;
+            }
+
+            if (Number.isFinite(nextVideo.volume) && nextVideo.volume > 0.0001) {
+                state.lastUnmutedVolume = nextVideo.volume;
+            }
+
+            bindTextTrackListeners(nextVideo);
+            bindVideoStateListeners(nextVideo, state.mirrorVideo);
+
+            if (state.pipWindow) {
+                enforcePipAspectRatio(state.pipWindow);
+            }
+
+            updateSubtitle();
+            updateSeekUi();
+            updatePlayPauseUi();
+            updateMuteUi();
+        } finally {
+            state.sourceSwitchInProgress = false;
+        }
+    }
+
+    function bindSourceSwitchWatcher() {
+        const onPlayCapture = (event) => {
+            const target = event.target;
+            if (!(target instanceof HTMLVideoElement)) return;
+            if (!target.isConnected) return;
+            if (target === state.sourceVideo) return;
+            if (target.disablePictureInPicture) return;
+            if (target.videoWidth <= 0 || target.readyState < 2) return;
+            void switchSourceVideo(target);
+        };
+
+        document.addEventListener("play", onPlayCapture, true);
+        state.videoListeners.push({ target: document, type: "play", handler: onPlayCapture });
+
+        state.sourceSwitchTimer = setInterval(() => {
+            if (!state.sourceVideo || state.sourceSwitchInProgress) return;
+
+            const candidate = findBestVideo();
+            if (!candidate || candidate === state.sourceVideo) return;
+            if (candidate.paused || candidate.ended) return;
+
+            void switchSourceVideo(candidate);
+        }, 700);
+    }
+
     function bindDomSubtitleObserver() {
         if (!document.body) return;
 
@@ -472,6 +584,26 @@
             pipVideo.playbackRate = video.playbackRate || 1;
         };
 
+        const onLoadedMetadata = async () => {
+            // 同一支 <video> 可能換了新內容來源，重新掛一次串流，避免 PiP 卡在舊畫面。
+            if (video === state.sourceVideo) {
+                const nextAspect = getVideoAspectRatio(video);
+                if (Number.isFinite(nextAspect) && nextAspect > 0) {
+                    state.pipAspectRatio = nextAspect;
+                    if (state.pipWindow) {
+                        enforcePipAspectRatio(state.pipWindow);
+                    }
+                }
+
+                await attachMirrorStreamFromVideo(video);
+            }
+
+            updateSeekUi();
+            updateSubtitle();
+            updatePlayPauseUi();
+            updateMuteUi();
+        };
+
         const updateSeekAndSubtitle = () => {
             updateSeekUi();
             updateSubtitle();
@@ -484,19 +616,22 @@
             ["volumechange", syncMutedState],
             ["seeked", updateSeekAndSubtitle],
             ["timeupdate", updateSeekAndSubtitle],
-            ["loadedmetadata", updateSeekAndSubtitle],
+            ["loadedmetadata", onLoadedMetadata],
             ["durationchange", updateSeekUi],
             ["emptied", updateSeekUi]
         ];
 
         for (const [type, handler] of events) {
             video.addEventListener(type, handler);
-            state.videoListeners.push({ target: video, type, handler });
+            state.sourceVideoListeners.push({ target: video, type, handler });
         }
     }
 
-    function bindMuteControl(video, button) {
+    function bindMuteControl(button) {
         const onClick = () => {
+            const video = state.sourceVideo;
+            if (!video) return;
+
             const currentlyMuted = isVideoMuted(video);
 
             if (currentlyMuted) {
@@ -526,7 +661,7 @@
         state.videoListeners.push({ target: button, type: "click", handler: onClick });
     }
 
-    function bindSeekControls(video, seekSlider) {
+    function bindSeekControls(seekSlider) {
         const updatePreviewTime = () => {
             const preview = Number(seekSlider.value);
             if (Number.isFinite(preview) && state.seekCurrentTimeEl) {
@@ -535,6 +670,13 @@
         };
 
         const commitSeek = () => {
+            const video = state.sourceVideo;
+            if (!video) {
+                state.seekDragging = false;
+                updateSeekUi();
+                return;
+            }
+
             if (!canSeekVideo(video)) {
                 state.seekDragging = false;
                 updateSeekUi();
@@ -572,10 +714,14 @@
         };
 
         const onSeekBack = () => {
+            const video = state.sourceVideo;
+            if (!video) return;
             seekBy(video, -10);
         };
 
         const onSeekForward = () => {
+            const video = state.sourceVideo;
+            if (!video) return;
             seekBy(video, 10);
         };
 
@@ -594,8 +740,11 @@
         state.videoListeners.push({ target: state.seekForwardButtonEl, type: "click", handler: onSeekForward });
     }
 
-    function bindPlayPauseControl(video, button) {
+    function bindPlayPauseControl(button) {
         const onClick = async () => {
+            const video = state.sourceVideo;
+            if (!video) return;
+
             try {
                 if (video.paused) {
                     await video.play();
@@ -1098,13 +1247,8 @@
             state.lastUnmutedVolume = video.volume;
         }
 
-        try {
-            const stream = video.captureStream();
-            pipVideo.srcObject = stream;
-            pipVideo.playbackRate = video.playbackRate || 1;
-            await pipVideo.play().catch(() => { });
-        } catch (err) {
-            console.error("[PiP] captureStream 失敗：", err);
+        const streamReady = await attachMirrorStreamFromVideo(video);
+        if (!streamReady) {
             pipWindow.close();
             alert("無法建立無網址列 PiP 畫面串流。");
             cleanup();
@@ -1114,11 +1258,12 @@
         bindTextTrackListeners(video);
         bindDomSubtitleObserver();
         bindVideoStateListeners(video, pipVideo);
-        bindPlayPauseControl(video, playPauseButton);
+        bindPlayPauseControl(playPauseButton);
         bindReturnToPageControl(returnToPageButton);
-        bindMuteControl(video, muteButton);
-        bindSeekControls(video, seekSlider);
+        bindMuteControl(muteButton);
+        bindSeekControls(seekSlider);
         bindSubtitlePositionBehavior(pipWindow, root);
+        bindSourceSwitchWatcher();
 
         // 定時補抓一次字幕，避免部分網站不觸發 cuechange
         state.subtitlePollTimer = setInterval(updateSubtitle, 250);
